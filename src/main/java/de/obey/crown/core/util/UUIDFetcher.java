@@ -55,7 +55,6 @@ public class UUIDFetcher {
         UNIQUE_ID_TO_NAME_CACHE.put(uuid, username);
     }
 
-
     public CompletableFuture<UUID> resolveUUID(final String input) {
         CrownCore.log.debug("resolving uuid for '" + input + "'");
 
@@ -71,8 +70,8 @@ public class UUIDFetcher {
     public CompletableFuture<UUID> getUniqueId(@NotNull String username) {
         final boolean offlineMode = CrownCore.getInstance().getPluginConfig().isOfflineMode();
 
-                if(!offlineMode)
-                    username = username.toLowerCase(Locale.ROOT);
+        if (!offlineMode)
+            username = username.toLowerCase(Locale.ROOT);
 
         UUID uniqueId = NAME_TO_UNIQUE_ID_CACHE.getIfPresent(username);
 
@@ -80,38 +79,51 @@ public class UUIDFetcher {
             return CompletableFuture.completedFuture(uniqueId);
 
         CrownCore.log.debug("(!) fetching uuid for name " + username);
-        CrownCore.log.debug(" -> offline-mode: " + offlineMode );
+        CrownCore.log.debug(" -> offline-mode: " + offlineMode);
 
-        if (!isValidMinecraftUserName(username)) {
+        final String bedrockPrefix = FloodgateUtil.getBedrockPrefix();
+        if (bedrockPrefix != null && !bedrockPrefix.isEmpty() && username.startsWith(bedrockPrefix)) {
+            if (FloodgateUtil.isFloodgateEnabled()) {
+                CrownCore.log.debug(" -> name starts with bedrock prefix");
 
-            if(username.startsWith(FloodgateUtil.getBedrockPrefix())) {
-                if(FloodgateUtil.isFloodgateEnabled()) {
-                    CrownCore.log.debug(" -> name starts with bedrock prefix");
-
-                    @NotNull final String finalUsername = username;
-                    return FloodgateUtil.getUuidByName(username).thenApply((uuid) -> {
-                        CrownCore.log.debug("   -> floodgate uuid: " + uuid);
+                @NotNull
+                final String finalUsername = username;
+                return FloodgateUtil.getUuidByName(username).thenCompose(uuid -> {
+                    CrownCore.log.debug("   -> floodgate uuid: " + uuid);
+                    if (uuid != null) {
                         NAME_TO_UNIQUE_ID_CACHE.put(finalUsername, uuid);
-                        return uuid;
-                    });
-                } else {
-                    CrownCore.log.warn(" You are trying to use bedrock features but the floodgate api is not present. Please install floodgate.");
+                        return CompletableFuture.completedFuture(uuid);
+                    }
+
+                    // a java username can also start with '_' when '_' is the bedrock prefix
+                    if (isValidMinecraftUserName(finalUsername))
+                        return resolveJavaUniqueId(finalUsername, offlineMode);
+
                     return CompletableFuture.completedFuture(null);
-                }
+                });
             }
 
+            CrownCore.log.warn(" You are trying to use bedrock features but the floodgate api is not present. Please install floodgate.");
+            if (!isValidMinecraftUserName(username))
+                return CompletableFuture.completedFuture(null);
+        }
+
+        if (!isValidMinecraftUserName(username)) {
             CrownCore.log.debug(" - name is invalid (not a minecraft or bedrock username)");
             return CompletableFuture.completedFuture(null);
         }
 
-        if(offlineMode)
+        return resolveJavaUniqueId(username, offlineMode);
+    }
+
+    private CompletableFuture<UUID> resolveJavaUniqueId(@NotNull final String username, final boolean offlineMode) {
+        if (offlineMode)
             return CompletableFuture.completedFuture(getOfflineUUID(username));
 
-        String finalUsername = username;
         return getRemoteUserDataAsync(username).thenApply(data -> {
             if (data != null && data.length == 2) {
-                UUID resolved = UUID.fromString(data[1]);
-                NAME_TO_UNIQUE_ID_CACHE.put(finalUsername, resolved);
+                final UUID resolved = UUID.fromString(data[1]);
+                NAME_TO_UNIQUE_ID_CACHE.put(username, resolved);
                 return resolved;
             }
             return null;
@@ -146,7 +158,8 @@ public class UUIDFetcher {
 
     public @Nullable String getUserNameCached(@NonNull UUID uniqueId) {
         String name = UNIQUE_ID_TO_NAME_CACHE.getIfPresent(uniqueId);
-        if (name != null) return name;
+        if (name != null)
+            return name;
         for (Function<UUID, String> function : UNIQUE_ID_TO_NAME_CONVERTER_LIST) {
             name = function.apply(uniqueId);
             if (name != null) {
@@ -159,7 +172,8 @@ public class UUIDFetcher {
 
     public CompletableFuture<String> getUserNameAsync(@NonNull UUID uniqueId) {
         String cached = getUserNameCached(uniqueId);
-        if (cached != null) return CompletableFuture.completedFuture(cached);
+        if (cached != null)
+            return CompletableFuture.completedFuture(cached);
 
         return getRemoteUserDataAsync(uniqueId.toString()).thenApply(data -> {
             if (data != null && data.length == 2) {
@@ -176,7 +190,7 @@ public class UUIDFetcher {
 
     @Deprecated
     /***
-        Use getRemoteUserDataAsync instead
+     * Use getRemoteUserDataAsync instead
      */
     private String[] getRemoteUserData(@NotNull String nameOrUuid) {
         try {
@@ -207,7 +221,7 @@ public class UUIDFetcher {
                     return null;
                 }
 
-                if(!jsonObject.has("id")) {
+                if (!jsonObject.has("id")) {
                     CrownCore.log.debug(" - response is missing 'id' element");
                     return null;
                 }
@@ -230,7 +244,7 @@ public class UUIDFetcher {
                 CrownCore.log.debug("   - name:" + name);
                 CrownCore.log.debug("   - uuid:" + uuidString);
 
-                return new String[]{name, uniqueId.toString()};
+                return new String[] { name, uniqueId.toString() };
             }
         } catch (final Exception e) {
             CrownCore.log.debug(" - exception while fetching uuid " + e.getMessage());
@@ -239,7 +253,8 @@ public class UUIDFetcher {
     }
 
     private CompletableFuture<String[]> getRemoteUserDataAsync(@NotNull String nameOrUuid) {
-        return CompletableFuture.supplyAsync(() -> getRemoteUserData(nameOrUuid), CrownCore.getInstance().getExecutor());
+        return CompletableFuture.supplyAsync(() -> getRemoteUserData(nameOrUuid),
+                CrownCore.getInstance().getExecutor());
     }
 
     private @Nullable UUID validateUniqueId(@NotNull String string) {
@@ -271,4 +286,3 @@ public class UUIDFetcher {
         return Pattern.matches("^[a-zA-Z0-9_][a-zA-Z0-9_\\\\-]*$", userName);
     }
 }
-
